@@ -1,0 +1,5 @@
+-cp ../source
+-main Main
+-lib extension-linuxtools
+-D linux
+-cpp bin
