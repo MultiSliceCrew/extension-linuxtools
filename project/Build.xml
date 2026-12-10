@@ -1,0 +1,21 @@
+<xml>
+	<section unless="LINUXTOOLS_BUILD_INCLUDED">
+		<set name="LINUXTOOLS_BUILD_INCLUDED" value="1" />
+
+		<files id="haxe">
+			<compilerflag value="-I${this_dir}/include" />
+		</files>
+
+		<files id="extension-linuxtools" dir="${this_dir}">
+			<compilerflag value="-I${this_dir}/include" />
+			<compilerflag value="-std=c99" />
+			<file name="src/linuxtools.c" />
+		</files>
+
+		<target id="haxe">
+			<files id="extension-linuxtools" />
+			<lib name="-ldl" />
+			<flag value="-rdynamic" />
+		</target>
+	</section>
+</xml>
