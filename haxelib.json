@@ -4,8 +4,8 @@
 	"license": "MIT",
 	"tags": ["linux", "native", "extension", "lime", "cpp", "c", "steamdeck", "gamemode"],
 	"description": "Linux tools for Haxe/Lime games, written in Haxe and C: system and desktop info, Steam Deck and sandbox detection, battery and temperature, XDG folders, notifications, GameMode, single instance, sleep blocking and a crash handler.",
-	"version": "1.0.0",
-	"releasenote": "First release.",
+	"version": "1.1.0",
+	"releasenote": "GPU, input devices, network, audio server and locale.",
 	"classPath": "source",
 	"contributors": ["Brenninho123"],
 	"dependencies": {}

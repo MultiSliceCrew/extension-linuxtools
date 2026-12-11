@@ -40,6 +40,10 @@ if (SingleInstance.lock("mygame") == ALREADY_RUNNING) Sys.exit(0);
 
 Launcher.notify("Download finished", "The mod is ready to play", null, NORMAL, 4000);
 Launcher.open("https://github.com/MultiSliceCrew");
+
+if (Gpu.isVirtual()) lowerQuality();
+var pads = InputDevices.gamepads(false).length;
+var language = Locale.language();
 ```
 
 ## Classes
@@ -55,6 +59,11 @@ Launcher.open("https://github.com/MultiSliceCrew");
 | `SingleInstance` | Keeps one copy of the game running with a lock file in the runtime folder. |
 | `Performance` | Reads and changes the process priority, and blocks idle and sleep while the game needs the screen on. |
 | `CrashHandler` | Writes the signal and a native backtrace to a file when the game crashes, and gives back the last crash on the next start. |
+| `Gpu` | Graphics cards with vendor, PCI id, driver, VRAM (AMD) and which one is primary, hybrid laptop and virtual machine detection, PRIME offload, NVIDIA proprietary driver and GPU temperature. |
+| `InputDevices` | Gamepads, keyboards, mice and touchscreens from the kernel, with virtual and Bluetooth flags and Steam Input detection. |
+| `Network` | Whether a real network interface is up, the interfaces with their kind (`ethernet`, `wifi`, `mobile`, `virtual`) and the best connection kind. |
+| `Audio` | The audio server (`PIPEWIRE`, `PULSEAUDIO`, `JACK`, `ALSA`), the sound cards and a suggested buffer size. |
+| `Locale` | The system locale code and language, the preferred languages from `LANGUAGE`, the timezone and whether the region uses a 24 hour clock. |
 
 `LinuxTools.supported` tells whether the native part is available on the current build.
 
