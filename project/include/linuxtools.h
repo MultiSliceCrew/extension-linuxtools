@@ -57,6 +57,14 @@ void lt_release_sleep(void);
 int lt_crash_handler(const char *path);
 const char *lt_last_crash(void);
 
+const char *lt_gpu_list(void);
+double lt_gpu_temperature(void);
+
+const char *lt_input_devices(void);
+
+int lt_network_online(void);
+const char *lt_network_list(void);
+
 #ifdef __cplusplus
 }
 #endif

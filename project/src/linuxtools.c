@@ -825,3 +825,331 @@ const char *lt_last_crash(void)
 {
 	return crash_text;
 }
+
+#ifndef LT_SYS
+#define LT_SYS "/sys"
+#endif
+
+#ifndef LT_PROC
+#define LT_PROC "/proc"
+#endif
+
+static char gpu_json[LT_LARGE * 2];
+static char input_json[LT_LARGE * 4];
+static char network_json[LT_LARGE * 2];
+
+typedef struct
+{
+	char *data;
+	size_t size;
+	size_t length;
+	int overflow;
+} lt_json;
+
+static void json_raw(lt_json *json, const char *text)
+{
+	size_t add = strlen(text);
+	if (json->overflow || json->length + add + 1 >= json->size)
+	{
+		json->overflow = 1;
+		return;
+	}
+	memcpy(json->data + json->length, text, add);
+	json->length += add;
+	json->data[json->length] = '\0';
+}
+
+static void json_string(lt_json *json, const char *text)
+{
+	char piece[8];
+	json_raw(json, "\"");
+	for (const unsigned char *c = (const unsigned char *)(text == NULL ? "" : text); *c != '\0'; c++)
+	{
+		if (*c == '"' || *c == '\\')
+		{
+			piece[0] = '\\';
+			piece[1] = (char)*c;
+			piece[2] = '\0';
+		}
+		else if (*c < 0x20)
+		{
+			snprintf(piece, sizeof(piece), "\\u%04x", *c);
+		}
+		else
+		{
+			piece[0] = (char)*c;
+			piece[1] = '\0';
+		}
+		json_raw(json, piece);
+	}
+	json_raw(json, "\"");
+}
+
+static void json_field_string(lt_json *json, const char *name, const char *value, int comma)
+{
+	if (comma) json_raw(json, ",");
+	json_string(json, name);
+	json_raw(json, ":");
+	json_string(json, value);
+}
+
+static void json_field_number(lt_json *json, const char *name, double value, int comma)
+{
+	char number[64];
+	if (comma) json_raw(json, ",");
+	json_string(json, name);
+	json_raw(json, ":");
+	snprintf(number, sizeof(number), "%.0f", value);
+	json_raw(json, number);
+}
+
+static void json_field_bool(lt_json *json, const char *name, int value, int comma)
+{
+	if (comma) json_raw(json, ",");
+	json_string(json, name);
+	json_raw(json, value ? ":true" : ":false");
+}
+
+static const char *gpu_vendor_name(long id)
+{
+	switch (id)
+	{
+		case 0x10de: return "NVIDIA";
+		case 0x1002: return "AMD";
+		case 0x8086: return "Intel";
+		case 0x1af4: return "VirtIO";
+		case 0x15ad: return "VMware";
+		case 0x80ee: return "VirtualBox";
+		case 0x5143: return "Qualcomm";
+		case 0x13b5: return "ARM";
+		default: return "Unknown";
+	}
+}
+
+static long read_hex(const char *path, long fallback)
+{
+	char buffer[64];
+	if (!read_file(path, buffer, sizeof(buffer))) return fallback;
+	char *end = NULL;
+	long value = strtol(buffer, &end, 16);
+	return end == buffer ? fallback : value;
+}
+
+const char *lt_gpu_list(void)
+{
+	lt_json json = {gpu_json, sizeof(gpu_json), 0, 0};
+	gpu_json[0] = '\0';
+	json_raw(&json, "[");
+	DIR *dir = opendir(LT_SYS "/class/drm");
+	int count = 0;
+	if (dir != NULL)
+	{
+		struct dirent *entry;
+		while ((entry = readdir(dir)) != NULL)
+		{
+			if (strncmp(entry->d_name, "card", 4) != 0 || strchr(entry->d_name, '-') != NULL) continue;
+			char path[LT_LARGE];
+			snprintf(path, sizeof(path), LT_SYS "/class/drm/%s/device/vendor", entry->d_name);
+			long vendor = read_hex(path, -1);
+			if (vendor < 0) continue;
+			snprintf(path, sizeof(path), LT_SYS "/class/drm/%s/device/device", entry->d_name);
+			long device = read_hex(path, 0);
+			char driver[LT_SMALL] = "";
+			char link[LT_LARGE];
+			snprintf(path, sizeof(path), LT_SYS "/class/drm/%s/device/driver", entry->d_name);
+			ssize_t length = readlink(path, link, sizeof(link) - 1);
+			if (length > 0)
+			{
+				link[length] = '\0';
+				const char *slash = strrchr(link, '/');
+				copy_text(driver, sizeof(driver), slash != NULL ? slash + 1 : link);
+			}
+			snprintf(path, sizeof(path), LT_SYS "/class/drm/%s/device/boot_vga", entry->d_name);
+			long boot = read_number(path, 0);
+			snprintf(path, sizeof(path), LT_SYS "/class/drm/%s/device/mem_info_vram_total", entry->d_name);
+			long vram = read_number(path, 0);
+			char ids[32];
+			snprintf(ids, sizeof(ids), "%04lx:%04lx", vendor, device);
+			if (count++ > 0) json_raw(&json, ",");
+			json_raw(&json, "{");
+			json_field_string(&json, "card", entry->d_name, 0);
+			json_field_string(&json, "vendor", gpu_vendor_name(vendor), 1);
+			json_field_string(&json, "id", ids, 1);
+			json_field_string(&json, "driver", driver, 1);
+			json_field_number(&json, "vram", (double)vram, 1);
+			json_field_bool(&json, "primary", boot == 1, 1);
+			json_raw(&json, "}");
+		}
+		closedir(dir);
+	}
+	json_raw(&json, "]");
+	if (json.overflow) copy_text(gpu_json, sizeof(gpu_json), "[]");
+	return gpu_json;
+}
+
+double lt_gpu_temperature(void)
+{
+	DIR *dir = opendir(LT_SYS "/class/hwmon");
+	if (dir == NULL) return -1;
+	struct dirent *entry;
+	double result = -1;
+	while ((entry = readdir(dir)) != NULL)
+	{
+		if (entry->d_name[0] == '.') continue;
+		char path[LT_LARGE];
+		char name[LT_SMALL];
+		snprintf(path, sizeof(path), LT_SYS "/class/hwmon/%s/name", entry->d_name);
+		if (!read_file(path, name, sizeof(name))) continue;
+		trim(name);
+		if (strcmp(name, "amdgpu") != 0 && strcmp(name, "nouveau") != 0 && strcmp(name, "radeon") != 0 && strcmp(name, "i915") != 0 && strcmp(name, "xe") != 0) continue;
+		snprintf(path, sizeof(path), LT_SYS "/class/hwmon/%s/temp1_input", entry->d_name);
+		long value = read_number(path, -1);
+		if (value > 0)
+		{
+			result = value / 1000.0;
+			break;
+		}
+	}
+	closedir(dir);
+	return result;
+}
+
+const char *lt_input_devices(void)
+{
+	lt_json json = {input_json, sizeof(input_json), 0, 0};
+	input_json[0] = '\0';
+	json_raw(&json, "[");
+	FILE *file = fopen(LT_PROC "/bus/input/devices", "r");
+	int count = 0;
+	if (file != NULL)
+	{
+		char line[LT_LARGE];
+		char name[LT_SMALL] = "";
+		char handlers[LT_SMALL] = "";
+		char abs_bits[LT_SMALL] = "";
+		char key_bits[LT_LARGE] = "";
+		long bus = 0, vendor = 0, product = 0;
+		int has_device = 0;
+		while (1)
+		{
+			char *read = fgets(line, sizeof(line), file);
+			if (read == NULL || line[0] == '\n')
+			{
+				if (has_device)
+				{
+					int joystick = strstr(handlers, "js") != NULL;
+					int mouse = strstr(handlers, "mouse") != NULL;
+					int keyboard = strstr(handlers, "kbd") != NULL && strlen(key_bits) > 20;
+					int touch = !mouse && strlen(abs_bits) > 0 && strstr(name, "ouch") != NULL;
+					const char *kind = joystick ? "gamepad" : touch ? "touchscreen" : mouse ? "mouse" : keyboard ? "keyboard" : "other";
+					char ids[32];
+					snprintf(ids, sizeof(ids), "%04lx:%04lx", vendor, product);
+					if (count++ > 0) json_raw(&json, ",");
+					json_raw(&json, "{");
+					json_field_string(&json, "name", name, 0);
+					json_field_string(&json, "kind", kind, 1);
+					json_field_string(&json, "id", ids, 1);
+					json_field_bool(&json, "virtual", bus == 0x06 || strstr(name, "Virtual") != NULL, 1);
+					json_field_bool(&json, "bluetooth", bus == 0x05, 1);
+					json_raw(&json, "}");
+				}
+				has_device = 0;
+				name[0] = handlers[0] = abs_bits[0] = key_bits[0] = '\0';
+				bus = vendor = product = 0;
+				if (read == NULL) break;
+				continue;
+			}
+			trim(line);
+			if (strncmp(line, "I:", 2) == 0)
+			{
+				has_device = 1;
+				char *b = strstr(line, "Bus=");
+				char *v = strstr(line, "Vendor=");
+				char *p = strstr(line, "Product=");
+				if (b) bus = strtol(b + 4, NULL, 16);
+				if (v) vendor = strtol(v + 7, NULL, 16);
+				if (p) product = strtol(p + 8, NULL, 16);
+			}
+			else if (strncmp(line, "N: Name=", 8) == 0)
+			{
+				copy_text(name, sizeof(name), line + 8);
+				unquote(name);
+			}
+			else if (strncmp(line, "H: Handlers=", 12) == 0)
+				copy_text(handlers, sizeof(handlers), line + 12);
+			else if (strncmp(line, "B: ABS=", 7) == 0)
+				copy_text(abs_bits, sizeof(abs_bits), line + 7);
+			else if (strncmp(line, "B: KEY=", 7) == 0)
+				copy_text(key_bits, sizeof(key_bits), line + 7);
+		}
+		fclose(file);
+	}
+	json_raw(&json, "]");
+	if (json.overflow) copy_text(input_json, sizeof(input_json), "[]");
+	return input_json;
+}
+
+const char *lt_network_list(void)
+{
+	lt_json json = {network_json, sizeof(network_json), 0, 0};
+	network_json[0] = '\0';
+	json_raw(&json, "[");
+	DIR *dir = opendir(LT_SYS "/class/net");
+	int count = 0;
+	if (dir != NULL)
+	{
+		struct dirent *entry;
+		while ((entry = readdir(dir)) != NULL)
+		{
+			if (entry->d_name[0] == '.' || strcmp(entry->d_name, "lo") == 0) continue;
+			char path[LT_LARGE];
+			char state[LT_SMALL] = "unknown";
+			snprintf(path, sizeof(path), LT_SYS "/class/net/%s/operstate", entry->d_name);
+			if (read_file(path, state, sizeof(state))) trim(state);
+			snprintf(path, sizeof(path), LT_SYS "/class/net/%s/wireless", entry->d_name);
+			struct stat info;
+			int wireless = stat(path, &info) == 0;
+			snprintf(path, sizeof(path), LT_SYS "/class/net/%s/device", entry->d_name);
+			int physical = stat(path, &info) == 0;
+			const char *kind = wireless ? "wifi" : !physical ? "virtual" : strncmp(entry->d_name, "ww", 2) == 0 ? "mobile" : "ethernet";
+			if (count++ > 0) json_raw(&json, ",");
+			json_raw(&json, "{");
+			json_field_string(&json, "name", entry->d_name, 0);
+			json_field_string(&json, "kind", kind, 1);
+			json_field_bool(&json, "up", strcmp(state, "up") == 0, 1);
+			json_raw(&json, "}");
+		}
+		closedir(dir);
+	}
+	json_raw(&json, "]");
+	if (json.overflow) copy_text(network_json, sizeof(network_json), "[]");
+	return network_json;
+}
+
+int lt_network_online(void)
+{
+	DIR *dir = opendir(LT_SYS "/class/net");
+	if (dir == NULL) return -1;
+	struct dirent *entry;
+	int online = 0;
+	while ((entry = readdir(dir)) != NULL)
+	{
+		if (entry->d_name[0] == '.' || strcmp(entry->d_name, "lo") == 0) continue;
+		char path[LT_LARGE];
+		char state[LT_SMALL];
+		snprintf(path, sizeof(path), LT_SYS "/class/net/%s/device", entry->d_name);
+		struct stat info;
+		if (stat(path, &info) != 0) continue;
+		snprintf(path, sizeof(path), LT_SYS "/class/net/%s/operstate", entry->d_name);
+		if (!read_file(path, state, sizeof(state))) continue;
+		trim(state);
+		if (strcmp(state, "up") == 0)
+		{
+			online = 1;
+			break;
+		}
+	}
+	closedir(dir);
+	return online;
+}
+

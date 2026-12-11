@@ -48,5 +48,10 @@ extern class NativeLinux
 	@:native("lt_release_sleep") static function releaseSleep():Void;
 	@:native("lt_crash_handler") static function crashHandler(path:cpp.ConstCharStar):Int;
 	@:native("lt_last_crash") static function lastCrash():cpp.ConstCharStar;
+	@:native("lt_gpu_list") static function gpuList():cpp.ConstCharStar;
+	@:native("lt_gpu_temperature") static function gpuTemperature():Float;
+	@:native("lt_input_devices") static function inputDevices():cpp.ConstCharStar;
+	@:native("lt_network_online") static function networkOnline():Int;
+	@:native("lt_network_list") static function networkList():cpp.ConstCharStar;
 }
 #end
