@@ -16,5 +16,10 @@ class Main
 		SingleInstance.unlock();
 		Sys.println('priority ${Performance.priority()} set ${Performance.setPriority(5)} now ${Performance.priority()}');
 		Sys.println('crash ${CrashHandler.install("/tmp/lt-haxe-crash.log")} last ${CrashHandler.lastCrash()}');
+		Sys.println('gpus ${Gpu.list().length} primary ${Gpu.primary()?.vendor} hybrid ${Gpu.isHybrid()} vram ${Gpu.vramMegabytes()} MB temp ${Gpu.temperature()}');
+		Sys.println('inputs ${InputDevices.list().length} gamepads ${InputDevices.gamepads().length} touch ${InputDevices.hasTouchscreen()} steam ${InputDevices.steamInputActive()}');
+		Sys.println('online ${Network.online()} kind ${Network.connectionKind()} interfaces ${Network.interfaces().length}');
+		Sys.println('audio ${Audio.server()} cards ${Audio.soundCards()} buffer ${Audio.suggestedBufferMs()} ms');
+		Sys.println('locale ${Locale.code()} language ${Locale.language()} preferred ${Locale.preferredLanguages()} tz ${Locale.timezone()} 24h ${Locale.uses24HourClock()}');
 	}
 }
