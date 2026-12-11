@@ -18,7 +18,7 @@ class SingleInstance
 	public static function lock(name:String):InstanceResult
 	{
 		#if (cpp && linux && !android)
-		var result:Int = NativeLinux.instanceLock(LinuxTools.native(name));
+		var result:Int = NativeLinux.instanceLock(cpp.ConstCharStar.fromString(name ?? ""));
 		locked = result == 1;
 		return cast result;
 		#else

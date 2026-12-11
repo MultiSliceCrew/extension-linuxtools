@@ -9,7 +9,7 @@ class SystemInfo
 	public static function osName():String
 	{
 		#if (cpp && linux && !android)
-		return LinuxTools.text(NativeLinux.osName());
+		return NativeLinux.osName().toString();
 		#else
 		return "";
 		#end
@@ -18,7 +18,7 @@ class SystemInfo
 	public static function osId():String
 	{
 		#if (cpp && linux && !android)
-		return LinuxTools.text(NativeLinux.osId());
+		return NativeLinux.osId().toString();
 		#else
 		return "";
 		#end
@@ -27,7 +27,7 @@ class SystemInfo
 	public static function osVersion():String
 	{
 		#if (cpp && linux && !android)
-		return LinuxTools.text(NativeLinux.osVersion());
+		return NativeLinux.osVersion().toString();
 		#else
 		return "";
 		#end
@@ -36,7 +36,7 @@ class SystemInfo
 	public static function kernel():String
 	{
 		#if (cpp && linux && !android)
-		return LinuxTools.text(NativeLinux.kernel());
+		return NativeLinux.kernel().toString();
 		#else
 		return "";
 		#end
@@ -45,7 +45,7 @@ class SystemInfo
 	public static function arch():String
 	{
 		#if (cpp && linux && !android)
-		return LinuxTools.text(NativeLinux.arch());
+		return NativeLinux.arch().toString();
 		#else
 		return "";
 		#end
@@ -54,7 +54,7 @@ class SystemInfo
 	public static function hostname():String
 	{
 		#if (cpp && linux && !android)
-		return LinuxTools.text(NativeLinux.hostname());
+		return NativeLinux.hostname().toString();
 		#else
 		return "";
 		#end
@@ -63,7 +63,7 @@ class SystemInfo
 	public static function username():String
 	{
 		#if (cpp && linux && !android)
-		return LinuxTools.text(NativeLinux.username());
+		return NativeLinux.username().toString();
 		#else
 		return "";
 		#end
@@ -72,7 +72,7 @@ class SystemInfo
 	public static function cpuModel():String
 	{
 		#if (cpp && linux && !android)
-		return LinuxTools.text(NativeLinux.cpuModel());
+		return NativeLinux.cpuModel().toString();
 		#else
 		return "";
 		#end

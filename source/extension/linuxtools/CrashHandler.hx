@@ -11,7 +11,7 @@ class CrashHandler
 	public static function install(path:String):Bool
 	{
 		#if (cpp && linux && !android)
-		installed = NativeLinux.crashHandler(LinuxTools.native(path)) == 1;
+		installed = NativeLinux.crashHandler(cpp.ConstCharStar.fromString(path ?? "")) == 1;
 		return installed;
 		#else
 		return false;
@@ -21,7 +21,7 @@ class CrashHandler
 	public static function lastCrash():Null<String>
 	{
 		#if (cpp && linux && !android)
-		var text:String = LinuxTools.text(NativeLinux.lastCrash());
+		var text:String = NativeLinux.lastCrash().toString();
 		return text.length == 0 ? null : text;
 		#else
 		return null;

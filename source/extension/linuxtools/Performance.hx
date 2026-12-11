@@ -29,7 +29,7 @@ class Performance
 	public static function blockSleep(?reason:String):Bool
 	{
 		#if (cpp && linux && !android)
-		sleepBlocked = NativeLinux.inhibitSleep(LinuxTools.native(reason ?? "Playing")) == 1;
+		sleepBlocked = NativeLinux.inhibitSleep(cpp.ConstCharStar.fromString(reason ?? "Playing" ?? "")) == 1;
 		return sleepBlocked;
 		#else
 		return false;

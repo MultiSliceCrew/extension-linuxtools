@@ -51,7 +51,7 @@ class XdgPaths
 	public static function userDir(dir:UserDir):String
 	{
 		#if (cpp && linux && !android)
-		return LinuxTools.text(NativeLinux.userDir(LinuxTools.native(dir)));
+		return NativeLinux.userDir(cpp.ConstCharStar.fromString(dir ?? "")).toString();
 		#else
 		return "";
 		#end
@@ -60,7 +60,7 @@ class XdgPaths
 	public static function executable():String
 	{
 		#if (cpp && linux && !android)
-		return LinuxTools.text(NativeLinux.executablePath());
+		return NativeLinux.executablePath().toString();
 		#else
 		return "";
 		#end
@@ -76,7 +76,7 @@ class XdgPaths
 	static function xdg(kind:Int):String
 	{
 		#if (cpp && linux && !android)
-		return LinuxTools.text(NativeLinux.xdgDir(kind));
+		return NativeLinux.xdgDir(kind).toString();
 		#else
 		return "";
 		#end

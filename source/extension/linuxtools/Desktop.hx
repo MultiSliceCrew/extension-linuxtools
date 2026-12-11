@@ -26,7 +26,7 @@ class Desktop
 	public static function displayServer():DisplayServer
 	{
 		#if (cpp && linux && !android)
-		return switch (LinuxTools.text(NativeLinux.sessionType()).toLowerCase())
+		return switch (NativeLinux.sessionType().toString().toLowerCase())
 		{
 			case "wayland": WAYLAND;
 			case "x11": X11;
@@ -46,7 +46,7 @@ class Desktop
 	public static function desktopName():String
 	{
 		#if (cpp && linux && !android)
-		return LinuxTools.text(NativeLinux.desktop());
+		return NativeLinux.desktop().toString();
 		#else
 		return "";
 		#end
@@ -73,7 +73,7 @@ class Desktop
 	public static function sandbox():Sandbox
 	{
 		#if (cpp && linux && !android)
-		return switch (LinuxTools.text(NativeLinux.sandbox()))
+		return switch (NativeLinux.sandbox().toString())
 		{
 			case "flatpak": FLATPAK;
 			case "snap": SNAP;
