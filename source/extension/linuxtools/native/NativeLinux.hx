@@ -53,5 +53,22 @@ extern class NativeLinux
 	@:native("lt_input_devices") static function inputDevices():cpp.ConstCharStar;
 	@:native("lt_network_online") static function networkOnline():Int;
 	@:native("lt_network_list") static function networkList():cpp.ConstCharStar;
+	@:native("lt_cpu_usage") static function cpuUsage():Float;
+	@:native("lt_process_cpu_usage") static function processCpuUsage():Float;
+	@:native("lt_cpu_frequency") static function cpuFrequency(highest:Int):Float;
+	@:native("lt_cpu_governor") static function cpuGovernor():cpp.ConstCharStar;
+	@:native("lt_cpu_throttled") static function cpuThrottled():Int;
+	@:native("lt_thread_count") static function threadCount():Int;
+	@:native("lt_open_files") static function openFiles():Int;
+	@:native("lt_open_files_limit") static function openFilesLimit():Int;
+	@:native("lt_raise_open_files") static function raiseOpenFiles(wanted:Int):Int;
+	@:native("lt_gpu_usage") static function gpuUsage():Float;
+	@:native("lt_gpu_memory") static function gpuMemory(total:Int):Float;
+	@:native("lt_process_gpu_usage") static function processGpuUsage():Float;
+	@:native("lt_pressure") static function pressure(resource:Int, full:Int, seconds:Int):Float;
+	@:native("lt_swap_used") static function swapUsed():Float;
+	@:native("lt_sensors") static function sensors():cpp.ConstCharStar;
+	@:native("lt_device_batteries") static function deviceBatteries():cpp.ConstCharStar;
+	@:native("lt_reveal") static function reveal(path:cpp.ConstCharStar):Int;
 }
 #end

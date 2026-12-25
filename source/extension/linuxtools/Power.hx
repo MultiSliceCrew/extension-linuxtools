@@ -14,6 +14,24 @@ enum abstract BatteryState(Int) to Int
 	var NOT_CHARGING = 4;
 }
 
+typedef DeviceBattery =
+{
+	var id:String;
+	var name:String;
+
+	/**
+	 * `gamepad`, `keyboard`, `mouse`, `headset` or `other`.
+	 */
+	var kind:String;
+
+	/**
+	 * From 0 to 100, or -1 when the device does not tell.
+	 */
+	var level:Int;
+
+	var charging:Bool;
+}
+
 class Power
 {
 	public static function hasBattery():Bool
@@ -62,5 +80,35 @@ class Power
 	{
 		var level:Int = batteryLevel();
 		return level >= 0 && level <= lowBattery && batteryState() != CHARGING && onAC() != true;
+	}
+
+	/**
+	 * The batteries of wireless controllers, keyboards, mice and headsets.
+	 */
+	public static function devices():Array<DeviceBattery>
+	{
+		#if (cpp && linux && !android)
+		try
+		{
+			final result:Null<Array<DeviceBattery>> = haxe.Json.parse(NativeLinux.deviceBatteries().toString());
+			return result ?? [];
+		}
+		catch (e:Dynamic)
+		{
+			return [];
+		}
+		#else
+		return [];
+		#end
+	}
+
+	/**
+	 * The controllers with a battery, the emptiest one first.
+	 */
+	public static function gamepads():Array<DeviceBattery>
+	{
+		final result:Array<DeviceBattery> = devices().filter(device -> device.kind == "gamepad");
+		result.sort((a, b) -> (a.level < 0 ? 101 : a.level) - (b.level < 0 ? 101 : b.level));
+		return result;
 	}
 }

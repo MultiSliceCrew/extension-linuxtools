@@ -990,7 +990,7 @@ const char *lt_gpu_list(void)
 double lt_gpu_temperature(void)
 {
 	DIR *dir = opendir(LT_SYS "/class/hwmon");
-	if (dir == NULL) return -1;
+	if (dir == NULL) return lt_gpu_nvidia_temperature();
 	struct dirent *entry;
 	double result = -1;
 	while ((entry = readdir(dir)) != NULL)
@@ -1011,7 +1011,7 @@ double lt_gpu_temperature(void)
 		}
 	}
 	closedir(dir);
-	return result;
+	return result > 0 ? result : lt_gpu_nvidia_temperature();
 }
 
 const char *lt_input_devices(void)
@@ -1153,3 +1153,514 @@ int lt_network_online(void)
 	return online;
 }
 
+
+/* Usage */
+
+static double monotonic_seconds(clockid_t clock)
+{
+	struct timespec now;
+	if (clock_gettime(clock, &now) != 0) return -1;
+	return now.tv_sec + now.tv_nsec / 1000000000.0;
+}
+
+double lt_cpu_usage(void)
+{
+	static unsigned long long last_total = 0;
+	static unsigned long long last_idle = 0;
+	static double last_result = -1;
+	char buffer[LT_SMALL * 2];
+	if (!read_file(LT_PROC "/stat", buffer, sizeof(buffer))) return -1;
+	unsigned long long v[8] = {0};
+	if (sscanf(buffer, "cpu %llu %llu %llu %llu %llu %llu %llu %llu", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]) < 4) return -1;
+	unsigned long long total = 0;
+	for (int i = 0; i < 8; i++)
+		total += v[i];
+	unsigned long long idle = v[3] + v[4];
+	int first = last_total == 0;
+	if (!first && total == last_total) return last_result;
+	double result = -1;
+	if (!first && total > last_total && idle >= last_idle)
+		result = 100.0 * (1.0 - (double)(idle - last_idle) / (double)(total - last_total));
+	last_total = total;
+	last_idle = idle;
+	last_result = result < 0 && !first ? 0 : result;
+	return last_result;
+}
+
+double lt_process_cpu_usage(void)
+{
+	static double last_time = -1;
+	static double last_cpu = 0;
+	static double last_result = -1;
+	double now = monotonic_seconds(CLOCK_MONOTONIC);
+	double cpu = monotonic_seconds(CLOCK_PROCESS_CPUTIME_ID);
+	if (now < 0 || cpu < 0) return -1;
+	if (last_time >= 0 && now - last_time < 0.05) return last_result;
+	last_result = last_time < 0 ? -1 : 100.0 * (cpu - last_cpu) / (now - last_time);
+	last_time = now;
+	last_cpu = cpu;
+	return last_result;
+}
+
+static int count_entries(const char *path)
+{
+	DIR *dir = opendir(path);
+	if (dir == NULL) return -1;
+	struct dirent *entry;
+	int count = 0;
+	while ((entry = readdir(dir)) != NULL)
+		if (entry->d_name[0] != '.') count++;
+	closedir(dir);
+	return count;
+}
+
+int lt_thread_count(void)
+{
+	return count_entries(LT_PROC "/self/task");
+}
+
+int lt_open_files(void)
+{
+	int count = count_entries(LT_PROC "/self/fd");
+	return count > 0 ? count - 1 : count;
+}
+
+int lt_open_files_limit(void)
+{
+	struct rlimit limit;
+	if (getrlimit(RLIMIT_NOFILE, &limit) != 0) return -1;
+	return limit.rlim_cur == RLIM_INFINITY || limit.rlim_cur > INT_MAX ? INT_MAX : (int)limit.rlim_cur;
+}
+
+int lt_raise_open_files(int wanted)
+{
+	struct rlimit limit;
+	if (getrlimit(RLIMIT_NOFILE, &limit) != 0) return -1;
+	rlim_t target = (rlim_t)(wanted < 0 ? 0 : wanted);
+	if (limit.rlim_max != RLIM_INFINITY && target > limit.rlim_max) target = limit.rlim_max;
+	if (limit.rlim_cur != RLIM_INFINITY && target > limit.rlim_cur)
+	{
+		limit.rlim_cur = target;
+		setrlimit(RLIMIT_NOFILE, &limit);
+	}
+	return lt_open_files_limit();
+}
+
+double lt_cpu_frequency(int highest)
+{
+	double total = 0;
+	int count = 0;
+	char path[LT_LARGE];
+	for (int i = 0; i < 1024; i++)
+	{
+		snprintf(path, sizeof(path), LT_SYS "/devices/system/cpu/cpu%d/cpufreq/%s", i, highest ? "cpuinfo_max_freq" : "scaling_cur_freq");
+		long value = read_number(path, -1);
+		if (value < 0)
+		{
+			snprintf(path, sizeof(path), LT_SYS "/devices/system/cpu/cpu%d", i);
+			struct stat info;
+			if (stat(path, &info) != 0) break;
+			continue;
+		}
+		if (highest)
+		{
+			if (value > total) total = value;
+			count = 1;
+		}
+		else
+		{
+			total += value;
+			count++;
+		}
+	}
+	return count > 0 ? total / count / 1000.0 : -1;
+}
+
+static char governor[LT_SMALL];
+
+const char *lt_cpu_governor(void)
+{
+	governor[0] = '\0';
+	if (read_file(LT_SYS "/devices/system/cpu/cpu0/cpufreq/scaling_governor", governor, sizeof(governor))) trim(governor);
+	return governor;
+}
+
+int lt_cpu_throttled(void)
+{
+	static long last = -1;
+	long total = 0;
+	int found = 0;
+	char path[LT_LARGE];
+	for (int i = 0; i < 1024; i++)
+	{
+		snprintf(path, sizeof(path), LT_SYS "/devices/system/cpu/cpu%d/thermal_throttle/core_throttle_count", i);
+		long value = read_number(path, -1);
+		if (value < 0) break;
+		total += value;
+		found = 1;
+	}
+	if (!found) return -1;
+	int result = last >= 0 && total > last;
+	last = total;
+	return result;
+}
+
+/* NVIDIA cards only tell their use through NVML, which comes with the driver */
+
+typedef void *lt_nvml_device;
+typedef struct
+{
+	unsigned int gpu;
+	unsigned int memory;
+} lt_nvml_utilization;
+typedef struct
+{
+	unsigned long long total;
+	unsigned long long free;
+	unsigned long long used;
+} lt_nvml_memory;
+
+static lt_nvml_device nvml_device = NULL;
+static int (*nvml_utilization)(lt_nvml_device, lt_nvml_utilization *) = NULL;
+static int (*nvml_memory)(lt_nvml_device, lt_nvml_memory *) = NULL;
+static int (*nvml_temperature)(lt_nvml_device, int, unsigned int *) = NULL;
+
+static int nvml(void)
+{
+	static int state = 0;
+	if (state != 0) return state > 0;
+	state = -1;
+	struct stat info;
+	if (stat(LT_PROC "/driver/nvidia/version", &info) != 0) return 0;
+	void *library = dlopen("libnvidia-ml.so.1", RTLD_LAZY | RTLD_LOCAL);
+	if (library == NULL) return 0;
+	int (*init)(void);
+	int (*by_index)(unsigned int, lt_nvml_device *);
+	*(void **)&init = dlsym(library, "nvmlInit_v2");
+	*(void **)&by_index = dlsym(library, "nvmlDeviceGetHandleByIndex_v2");
+	*(void **)&nvml_utilization = dlsym(library, "nvmlDeviceGetUtilizationRates");
+	*(void **)&nvml_memory = dlsym(library, "nvmlDeviceGetMemoryInfo");
+	*(void **)&nvml_temperature = dlsym(library, "nvmlDeviceGetTemperature");
+	if (init == NULL || by_index == NULL || init() != 0 || by_index(0, &nvml_device) != 0)
+	{
+		dlclose(library);
+		return 0;
+	}
+	state = 1;
+	return 1;
+}
+
+static long card_number(const char *name)
+{
+	long result = -1;
+	DIR *dir = opendir(LT_SYS "/class/drm");
+	if (dir == NULL) return -1;
+	struct dirent *entry;
+	while ((entry = readdir(dir)) != NULL)
+	{
+		if (strncmp(entry->d_name, "card", 4) != 0 || strchr(entry->d_name, '-') != NULL) continue;
+		char path[LT_LARGE];
+		snprintf(path, sizeof(path), LT_SYS "/class/drm/%s/device/%s", entry->d_name, name);
+		long value = read_number(path, -1);
+		if (value > result) result = value;
+	}
+	closedir(dir);
+	return result;
+}
+
+double lt_gpu_usage(void)
+{
+	long busy = card_number("gpu_busy_percent");
+	if (busy >= 0) return busy > 100 ? 100 : busy;
+	if (nvml() && nvml_utilization != NULL)
+	{
+		lt_nvml_utilization use = {0, 0};
+		if (nvml_utilization(nvml_device, &use) == 0) return use.gpu;
+	}
+	return -1;
+}
+
+double lt_gpu_memory(int total)
+{
+	long value = card_number(total ? "mem_info_vram_total" : "mem_info_vram_used");
+	if (value >= 0) return value / 1048576.0;
+	if (nvml() && nvml_memory != NULL)
+	{
+		lt_nvml_memory memory = {0, 0, 0};
+		if (nvml_memory(nvml_device, &memory) == 0) return (total ? memory.total : memory.used) / 1048576.0;
+	}
+	return -1;
+}
+
+double lt_gpu_nvidia_temperature(void)
+{
+	unsigned int value = 0;
+	if (nvml() && nvml_temperature != NULL && nvml_temperature(nvml_device, 0, &value) == 0 && value > 0) return value;
+	return -1;
+}
+
+/* Time the GPU worked for this process, which Mesa drivers write for each open device */
+double lt_process_gpu_usage(void)
+{
+	static double last_time = -1;
+	static double last_busy = 0;
+	static double last_result = -1;
+	double now = monotonic_seconds(CLOCK_MONOTONIC);
+	if (last_time >= 0 && now - last_time < 0.05) return last_result;
+
+	unsigned long clients[32];
+	int client_count = 0;
+	double busy = 0;
+	int found = 0;
+	DIR *dir = opendir(LT_PROC "/self/fdinfo");
+	if (dir == NULL) return -1;
+	struct dirent *entry;
+	while ((entry = readdir(dir)) != NULL)
+	{
+		if (entry->d_name[0] == '.') continue;
+		char path[LT_LARGE];
+		char text[LT_LARGE];
+		snprintf(path, sizeof(path), LT_PROC "/self/fdinfo/%s", entry->d_name);
+		if (!read_file(path, text, sizeof(text))) continue;
+		char *client = strstr(text, "drm-client-id:");
+		if (client == NULL) continue;
+		unsigned long id = strtoul(client + 14, NULL, 10);
+		int repeated = 0;
+		for (int i = 0; i < client_count; i++)
+			if (clients[i] == id) repeated = 1;
+		if (repeated) continue;
+		if (client_count < 32) clients[client_count++] = id;
+		static const char *const engines[] = {"drm-engine-gfx:", "drm-engine-render:", "drm-engine-3d:", "drm-engine-gpu:", "drm-engine-fragment:"};
+		for (size_t i = 0; i < sizeof(engines) / sizeof(engines[0]); i++)
+		{
+			char *engine = strstr(text, engines[i]);
+			if (engine == NULL) continue;
+			busy += strtod(engine + strlen(engines[i]), NULL) / 1000000000.0;
+			found = 1;
+			break;
+		}
+	}
+	closedir(dir);
+	if (!found) return -1;
+	last_result = last_time < 0 ? -1 : 100.0 * (busy - last_busy) / (now - last_time);
+	if (last_time >= 0 && last_result < 0) last_result = 0;
+	if (last_result > 100) last_result = 100;
+	last_time = now;
+	last_busy = busy;
+	return last_result;
+}
+
+/* Pressure */
+
+double lt_pressure(int resource, int full, int seconds)
+{
+	static const char *const files[] = {LT_PROC "/pressure/cpu", LT_PROC "/pressure/memory", LT_PROC "/pressure/io"};
+	if (resource < 0 || resource > 2) return -1;
+	char buffer[LT_SMALL * 2];
+	if (!read_file(files[resource], buffer, sizeof(buffer))) return -1;
+	char *line = strstr(buffer, full ? "full " : "some ");
+	if (line == NULL) return -1;
+	const char *name = seconds <= 10 ? "avg10=" : seconds <= 60 ? "avg60=" : "avg300=";
+	char *value = strstr(line, name);
+	return value == NULL ? -1 : strtod(value + strlen(name), NULL);
+}
+
+double lt_swap_used(void)
+{
+	double total = meminfo("SwapTotal");
+	double left = meminfo("SwapFree");
+	return total < 0 || left < 0 ? -1 : total - left;
+}
+
+/* Sensors and devices with their own battery */
+
+static char sensors_json[LT_LARGE * 4];
+static char supplies_json[LT_LARGE * 2];
+
+static void json_field_decimal(lt_json *json, const char *name, double value, int comma)
+{
+	char number[64];
+	if (comma) json_raw(json, ",");
+	json_string(json, name);
+	long long hundredths = (long long)(value * 100 + (value < 0 ? -0.5 : 0.5));
+	long long rest = hundredths < 0 ? -hundredths : hundredths;
+	snprintf(number, sizeof(number), ":%s%lld.%02lld", hundredths < 0 ? "-" : "", rest / 100, rest % 100);
+	json_raw(json, number);
+}
+
+const char *lt_sensors(void)
+{
+	static const struct
+	{
+		const char *prefix;
+		const char *kind;
+		double divisor;
+	} kinds[] = {{"temp", "temperature", 1000}, {"fan", "fan", 1}, {"power", "power", 1000000}};
+	lt_json json = {sensors_json, sizeof(sensors_json), 0, 0};
+	sensors_json[0] = '\0';
+	json_raw(&json, "[");
+	int count = 0;
+	DIR *dir = opendir(LT_SYS "/class/hwmon");
+	if (dir != NULL)
+	{
+		struct dirent *entry;
+		while ((entry = readdir(dir)) != NULL)
+		{
+			if (entry->d_name[0] == '.') continue;
+			char path[LT_LARGE];
+			char chip[LT_SMALL] = "";
+			snprintf(path, sizeof(path), LT_SYS "/class/hwmon/%s/name", entry->d_name);
+			if (read_file(path, chip, sizeof(chip))) trim(chip);
+			for (size_t k = 0; k < sizeof(kinds) / sizeof(kinds[0]); k++)
+			{
+				int missing = 0;
+				for (int i = 1; i <= 32 && missing < 3; i++)
+				{
+					snprintf(path, sizeof(path), LT_SYS "/class/hwmon/%s/%s%d_input", entry->d_name, kinds[k].prefix, i);
+					long value = read_number(path, LONG_MIN);
+					if (value == LONG_MIN && k == 2)
+					{
+						snprintf(path, sizeof(path), LT_SYS "/class/hwmon/%s/%s%d_average", entry->d_name, kinds[k].prefix, i);
+						value = read_number(path, LONG_MIN);
+					}
+					if (value == LONG_MIN)
+					{
+						missing++;
+						continue;
+					}
+					missing = 0;
+					char label[LT_SMALL] = "";
+					snprintf(path, sizeof(path), LT_SYS "/class/hwmon/%s/%s%d_label", entry->d_name, kinds[k].prefix, i);
+					if (read_file(path, label, sizeof(label))) trim(label);
+					if (count++ > 0) json_raw(&json, ",");
+					json_raw(&json, "{");
+					json_field_string(&json, "chip", chip, 0);
+					json_field_string(&json, "label", label, 1);
+					json_field_string(&json, "kind", kinds[k].kind, 1);
+					json_field_decimal(&json, "value", value / kinds[k].divisor, 1);
+					json_raw(&json, "}");
+				}
+			}
+		}
+		closedir(dir);
+	}
+	json_raw(&json, "]");
+	if (json.overflow) copy_text(sensors_json, sizeof(sensors_json), "[]");
+	return sensors_json;
+}
+
+static int supply_text(const char *supply, const char *name, char *buffer, size_t size)
+{
+	char path[LT_LARGE];
+	snprintf(path, sizeof(path), LT_SYS "/class/power_supply/%s/%s", supply, name);
+	buffer[0] = '\0';
+	if (!read_file(path, buffer, size)) return 0;
+	trim(buffer);
+	return 1;
+}
+
+static int contains_any(const char *text, const char *const *words)
+{
+	for (; *words != NULL; words++)
+		if (strcasestr(text, *words) != NULL) return 1;
+	return 0;
+}
+
+const char *lt_device_batteries(void)
+{
+	static const char *const pads[] = {"controller", "gamepad", "joystick", "xpadneo", "dualsense", "dualshock", "joy-con", "nintendo", "8bitdo", "xbox", "wiimote", NULL};
+	static const char *const mice[] = {"mouse", "trackball", NULL};
+	static const char *const keyboards[] = {"keyboard", "keybd", NULL};
+	static const char *const headsets[] = {"headset", "headphone", "buds", NULL};
+	lt_json json = {supplies_json, sizeof(supplies_json), 0, 0};
+	supplies_json[0] = '\0';
+	json_raw(&json, "[");
+	int count = 0;
+	DIR *dir = opendir(LT_SYS "/class/power_supply");
+	if (dir != NULL)
+	{
+		struct dirent *entry;
+		while ((entry = readdir(dir)) != NULL)
+		{
+			if (entry->d_name[0] == '.') continue;
+			char text[LT_SMALL];
+			if (!supply_text(entry->d_name, "type", text, sizeof(text)) || strcmp(text, "Battery") != 0) continue;
+			if (!supply_text(entry->d_name, "scope", text, sizeof(text)) || strcmp(text, "Device") != 0) continue;
+
+			char model[LT_SMALL];
+			supply_text(entry->d_name, "model_name", model, sizeof(model));
+			int level = -1;
+			if (supply_text(entry->d_name, "capacity", text, sizeof(text)) && text[0] != '\0') level = atoi(text);
+			else if (supply_text(entry->d_name, "capacity_level", text, sizeof(text)))
+			{
+				if (strcmp(text, "Full") == 0) level = 100;
+				else if (strcmp(text, "High") == 0) level = 75;
+				else if (strcmp(text, "Normal") == 0) level = 50;
+				else if (strcmp(text, "Low") == 0) level = 20;
+				else if (strcmp(text, "Critical") == 0) level = 5;
+			}
+			supply_text(entry->d_name, "status", text, sizeof(text));
+			int charging = strcmp(text, "Charging") == 0;
+
+			char both[LT_SMALL * 3];
+			snprintf(both, sizeof(both), "%s %s", entry->d_name, model);
+			const char *kind = contains_any(both, pads) ? "gamepad" : contains_any(both, keyboards) ? "keyboard" : contains_any(both, mice) ? "mouse" : contains_any(both, headsets) ? "headset" : "other";
+			if (count++ > 0) json_raw(&json, ",");
+			json_raw(&json, "{");
+			json_field_string(&json, "id", entry->d_name, 0);
+			json_field_string(&json, "name", model[0] != '\0' ? model : entry->d_name, 1);
+			json_field_string(&json, "kind", kind, 1);
+			json_field_number(&json, "level", level, 1);
+			json_field_bool(&json, "charging", charging, 1);
+			json_raw(&json, "}");
+		}
+		closedir(dir);
+	}
+	json_raw(&json, "]");
+	if (json.overflow) copy_text(supplies_json, sizeof(supplies_json), "[]");
+	return supplies_json;
+}
+
+/* Shows a file selected in the file manager */
+int lt_reveal(const char *path)
+{
+	if (path == NULL || path[0] == '\0') return 0;
+	char full[PATH_MAX];
+	if (realpath(path, full) == NULL) return 0;
+
+	if (lt_command_exists("dbus-send"))
+	{
+		static const char hex[] = "0123456789ABCDEF";
+		char *item = malloc(strlen(full) * 3 + 32);
+		if (item != NULL)
+		{
+			size_t length = (size_t)sprintf(item, "array:string:file://");
+			for (const unsigned char *c = (const unsigned char *)full; *c != '\0'; c++)
+			{
+				if ((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || strchr("/-_.~", *c) != NULL)
+				{
+					item[length++] = (char)*c;
+					continue;
+				}
+				item[length++] = '%';
+				item[length++] = hex[*c >> 4];
+				item[length++] = hex[*c & 15];
+			}
+			item[length] = '\0';
+			char *argv[] = {(char *)"dbus-send", (char *)"--session", (char *)"--print-reply", (char *)"--reply-timeout=1500", (char *)"--dest=org.freedesktop.FileManager1", (char *)"/org/freedesktop/FileManager1", (char *)"org.freedesktop.FileManager1.ShowItems", item, (char *)"string:", NULL};
+			pid_t child = spawn(argv, 0);
+			int status = 1;
+			if (child > 0) waitpid(child, &status, 0);
+			free(item);
+			if (child > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0) return 1;
+		}
+	}
+
+	struct stat info;
+	if (stat(full, &info) == 0 && !S_ISDIR(info.st_mode))
+	{
+		char *slash = strrchr(full, '/');
+		if (slash != NULL && slash != full) *slash = '\0';
+	}
+	return lt_open(full);
+}

@@ -65,6 +65,28 @@ const char *lt_input_devices(void);
 int lt_network_online(void);
 const char *lt_network_list(void);
 
+double lt_cpu_usage(void);
+double lt_process_cpu_usage(void);
+double lt_cpu_frequency(int highest);
+const char *lt_cpu_governor(void);
+int lt_cpu_throttled(void);
+int lt_thread_count(void);
+int lt_open_files(void);
+int lt_open_files_limit(void);
+int lt_raise_open_files(int wanted);
+double lt_gpu_usage(void);
+double lt_gpu_memory(int total);
+double lt_process_gpu_usage(void);
+double lt_gpu_nvidia_temperature(void);
+
+double lt_pressure(int resource, int full, int seconds);
+double lt_swap_used(void);
+
+const char *lt_sensors(void);
+const char *lt_device_batteries(void);
+
+int lt_reveal(const char *path);
+
 #ifdef __cplusplus
 }
 #endif

@@ -22,6 +22,18 @@ class Launcher
 		#end
 	}
 
+	/**
+	 * Opens the file manager with a file or folder selected. Opens its folder on desktops that can not select it.
+	 */
+	public static function reveal(path:String):Bool
+	{
+		#if (cpp && linux && !android)
+		return NativeLinux.reveal(cpp.ConstCharStar.fromString(path ?? "")) == 1;
+		#else
+		return false;
+		#end
+	}
+
 	public static function notify(title:String, ?body:String, ?icon:String, urgency:Urgency = NORMAL, timeoutMilliseconds:Int = -1):Bool
 	{
 		#if (cpp && linux && !android)
